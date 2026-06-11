@@ -47,10 +47,10 @@ python3 -m http.server 8000
 
 ```
 .
-├── landing.html        # 랜딩(스토리 스크롤)  — 진입점
+├── index.html          # 랜딩(스토리 스크롤) — '/' 진입점
 ├── login.html          # 로그인(카카오·구글 소셜 / 게스트)
 ├── terms.html          # 이용약관 · 개인정보처리방침
-├── index.html          # 메인 앱 (나의 밤하늘)
+├── app.html            # 메인 앱 (나의 밤하늘)
 ├── assets/
 │   ├── night-sky.png   # 밤하늘 배경 (캔버스로 생성)
 │   └── star-glow.png   # 별빛 스프라이트 (투명 PNG)
@@ -68,7 +68,7 @@ python3 -m http.server 8000
         └── 0001_init.sql  # 스키마 + RLS 정책 (profiles, entries)
 ```
 
-진입 흐름: `landing.html` → `login.html` → `index.html`. (`index.html` 이 메인 앱이라 정적 호스트의 `/` 진입이 자연스럽습니다.)
+진입 흐름: `index.html`(랜딩) → `login.html` → `app.html`(앱). 정적 호스트가 `/` 에 `index.html` 을 서빙하므로 **랜딩이 먼저 열립니다.**
 
 ## Supabase 연동
 

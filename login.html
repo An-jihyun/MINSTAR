@@ -154,7 +154,7 @@
 </div>
 
 <header class="topbar">
-  <a class="back" href="landing.html">← 이야기 다시 보기</a>
+  <a class="back" href="index.html">← 이야기 다시 보기</a>
 </header>
 
 <main class="wrap">
@@ -180,7 +180,7 @@
   </div>
 
   <div class="divider">또는</div>
-  <a class="guest" href="index.html" id="guestLink">로그인 없이 둘러보기</a>
+  <a class="guest" href="app.html" id="guestLink">로그인 없이 둘러보기</a>
 
   <p class="terms-note">
     계속하면 MINSTAR의 <a href="terms.html">이용약관</a> 및
@@ -227,13 +227,13 @@
         { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } })
     : null;
 
-  // 같은 폴더의 index.html 절대 URL (배포 하위경로에서도 정확)
-  const appUrl = new URL('index.html', location.href).href;
+  // 같은 폴더의 app.html(메인 앱) 절대 URL (배포 하위경로에서도 정확)
+  const appUrl = new URL('app.html', location.href).href;
 
   // 이미 로그인돼 있으면 바로 입장
   if (sb) {
     sb.auth.getSession().then(({ data: { session } }) => {
-      if (session) { markOnboarded(); window.location.replace('index.html'); }
+      if (session) { markOnboarded(); window.location.replace('app.html'); }
     }).catch(() => {});
   }
 
