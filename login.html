@@ -154,7 +154,7 @@
 </div>
 
 <header class="topbar">
-  <a class="back" href="MINSTAR 랜딩.html">← 이야기 다시 보기</a>
+  <a class="back" href="landing.html">← 이야기 다시 보기</a>
 </header>
 
 <main class="wrap">
@@ -164,7 +164,7 @@
   <p class="sub">오늘의 별자리가 당신을 기다리고 있어요.</p>
 
   <div class="btns">
-    <button type="button" class="sbtn kakao" data-provider="카카오">
+    <button type="button" class="sbtn kakao" data-provider="카카오" data-supa="kakao">
       <span class="kicon">
         <svg width="19" height="18" viewBox="0 0 19 18" aria-hidden="true">
           <ellipse cx="9.5" cy="8" rx="8.5" ry="7" fill="#191919"></ellipse>
@@ -173,18 +173,18 @@
       </span>
       카카오로 계속하기
     </button>
-    <button type="button" class="sbtn google" data-provider="Google">
+    <button type="button" class="sbtn google" data-provider="Google" data-supa="google">
       <span class="gicon">G</span>
       Google로 계속하기
     </button>
   </div>
 
   <div class="divider">또는</div>
-  <a class="guest" href="나의 밤하늘.html" id="guestLink">로그인 없이 둘러보기</a>
+  <a class="guest" href="index.html" id="guestLink">로그인 없이 둘러보기</a>
 
   <p class="terms-note">
-    계속하면 MINSTAR의 <a href="MINSTAR 약관.html">이용약관</a> 및
-    <a href="MINSTAR 약관.html#privacy">개인정보처리방침</a>에<br />
+    계속하면 MINSTAR의 <a href="terms.html">이용약관</a> 및
+    <a href="terms.html#privacy">개인정보처리방침</a>에<br />
     동의하는 것으로 간주됩니다.
   </p>
 </main>
@@ -194,6 +194,8 @@
   <div class="msg" id="loadingMsg">밤하늘을 여는 중</div>
 </div>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.108.1/dist/umd/supabase.js" integrity="sha384-EjUdIVmzWliPzdzhxZ9ZoO0etXLKWuUPUftAGxP6qH6Lm4oLwoLaJR0Ba4pIDiDL" crossorigin="anonymous"></script>
+<script src="js/config.js"></script>
 <script>
 (function () {
   // 배경 미세 별
@@ -215,19 +217,48 @@
     try { localStorage.setItem('starDiary.onboarded.v1', '1'); } catch (e) {}
   }
 
-  // 소셜 로그인 (프로토타입: 모의 진행 후 입장)
   const loading = document.getElementById('loading');
   const loadingMsg = document.getElementById('loadingMsg');
+
+  // Supabase 클라이언트 (config.js 의 공개값). 미설정 시 게스트만 동작.
+  const cfg = window.MINSTAR_CONFIG;
+  const sb = (cfg && window.supabase)
+    ? window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY,
+        { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } })
+    : null;
+
+  // 같은 폴더의 index.html 절대 URL (배포 하위경로에서도 정확)
+  const appUrl = new URL('index.html', location.href).href;
+
+  // 이미 로그인돼 있으면 바로 입장
+  if (sb) {
+    sb.auth.getSession().then(({ data: { session } }) => {
+      if (session) { markOnboarded(); window.location.replace('index.html'); }
+    }).catch(() => {});
+  }
+
+  // 소셜 로그인 — Supabase OAuth (카카오 / 구글)
   document.querySelectorAll('.sbtn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const provider = btn.dataset.provider;
-      try { localStorage.setItem('starDiary.user.v1', JSON.stringify({ provider: provider, at: Date.now() })); } catch (e) {}
+    btn.addEventListener('click', async () => {
+      const provider = btn.dataset.supa;   // 'kakao' | 'google'
+      const label = btn.dataset.provider;  // 표시명
+      if (!sb) { alert('로그인 설정이 아직 준비되지 않았어요. 잠시 후 다시 시도해주세요.'); return; }
       markOnboarded();
-      loadingMsg.textContent = provider + ' 계정으로 밤하늘을 여는 중';
+      loadingMsg.textContent = label + ' 계정으로 밤하늘을 여는 중';
       loading.classList.add('on');
-      window.setTimeout(() => { window.location.href = '나의 밤하늘.html'; }, 1100);
+      try {
+        const { error } = await sb.auth.signInWithOAuth({ provider, options: { redirectTo: appUrl } });
+        if (error) throw error;
+        // 성공하면 supabase-js 가 공급자로 리다이렉트한다.
+      } catch (err) {
+        loading.classList.remove('on');
+        console.error('[MINSTAR] OAuth error', err);
+        alert(label + ' 로그인을 시작할 수 없어요.\n(' + (err && err.message ? err.message : '공급자 설정을 확인해주세요') + ')');
+      }
     });
   });
+
+  // 게스트: 로그인 없이 둘러보기(로컬 전용). 그냥 입장.
   document.getElementById('guestLink').addEventListener('click', markOnboarded);
 })();
 </script>

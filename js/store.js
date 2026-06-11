@@ -1,4 +1,9 @@
-// 별자리 일기 — 데이터 스토어 (localStorage)
+// 별자리 일기 — 데이터 스토어
+// 로컬(localStorage) + 클라우드(Supabase)를 같은 공개 API 뒤에 둔다.
+//   - 게스트(로그인 없음): 기존처럼 localStorage 에만 저장.
+//   - 로그인: Supabase 의 본인 계정에 저장(RLS 로 본인만 열람), localStorage 는 백업 미러.
+// app.jsx 는 seedIfEmpty()/save() 시그니처에만 의존하므로 컴포넌트는 무수정이다.
+// bootstrap() 이 React 렌더 전에 호출되어 _cache 를 데워 둔다(boot.js 참고).
 (function () {
   const KEY = 'starDiary.entries.v1';
   const SEED_FLAG = 'starDiary.seeded.v1';
@@ -19,8 +24,6 @@
   }
 
   // ---- 좌표 마이그레이션 ----
-  // 예전 포맷: stars[{x,y}] (가로/세로 각각 정규화 → 화면 비율 바뀌면 모양 일그러짐)
-  // 새 포맷: anchor{x,y}(위치, 정규화) + stars[{dx,dy}](디자인 px 오프셋, 균일 스케일)
   const REF_W = 1920, REF_H = 696;
   function migrateEntry(e) {
     if (e.anchor) return e;
@@ -38,7 +41,29 @@
     });
   }
 
-  function load() {
+  // ---- 미니 토스트 (스토어 자체 알림 — app.jsx 무수정 유지용) ----
+  function toast(msg) {
+    try {
+      let el = document.getElementById('minstar-store-toast');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'minstar-store-toast';
+        el.style.cssText = 'position:fixed;bottom:24px;left:50%;transform:translateX(-50%);' +
+          'z-index:2147483647;background:rgba(10,8,30,.92);color:#ebeeff;' +
+          'font:14px/1.4 "Nanum Myeongjo","Apple SD Gothic Neo",serif;letter-spacing:.04em;' +
+          'padding:12px 22px;border:1px solid rgba(255,255,255,.18);border-radius:99px;' +
+          'box-shadow:0 8px 30px rgba(0,0,0,.5);max-width:80vw;text-align:center;transition:opacity .5s;';
+        document.body.appendChild(el);
+      }
+      el.textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => { el.style.opacity = '0'; }, 3200);
+    } catch (e) { console.warn('[MINSTAR]', msg); }
+  }
+
+  // ---- 로컬 저장소 ----
+  function loadLocal() {
     try {
       const raw = localStorage.getItem(KEY);
       const arr = raw ? JSON.parse(raw) : [];
@@ -47,9 +72,16 @@
       return [];
     }
   }
-
-  function save(entries) {
-    localStorage.setItem(KEY, JSON.stringify(entries));
+  // 리뷰 지적 반영: setItem 을 try/catch 로 감싸 용량초과/저장불가 시에도 앱이 죽지 않게.
+  function saveLocal(entries) {
+    try {
+      localStorage.setItem(KEY, JSON.stringify(entries));
+      return true;
+    } catch (e) {
+      console.error('[MINSTAR] local save failed', e);
+      toast('저장 공간이 가득 찼어요');
+      return false;
+    }
   }
 
   function todayISO() {
@@ -72,7 +104,6 @@
   }
 
   // ---------- 예시 데이터 ----------
-  // stars: x 0..1 (화면 가로), y 0..1 (하늘 영역: 0=꼭대기, 1=수평선)
   const SEED = [
     {
       date: '2026-06-02', name: '퇴근길 노을', color: '#FFB37E',
@@ -224,29 +255,228 @@
     },
   ];
 
-  function seedIfEmpty() {
-    if (localStorage.getItem(SEED_FLAG)) return load();
-    const existing = load();
+  function seedArray() {
+    return SEED.map((e) => Object.assign({ id: uid() }, migrateEntry(e)));
+  }
+
+  // 게스트(로컬) 첫 실행 시 예시를 심는다 (기존 동작 보존).
+  function loadLocalSeeded() {
+    try {
+      if (localStorage.getItem(SEED_FLAG)) return loadLocal();
+    } catch (e) { return loadLocal(); }
+    const existing = loadLocal();
     if (existing.length > 0) {
-      localStorage.setItem(SEED_FLAG, '1');
+      try { localStorage.setItem(SEED_FLAG, '1'); } catch (e) {}
       return existing;
     }
-    const seeded = SEED.map((e) => Object.assign({ id: uid() }, migrateEntry(e)));
-    save(seeded);
-    localStorage.setItem(SEED_FLAG, '1');
+    const seeded = seedArray();
+    saveLocal(seeded);
+    try { localStorage.setItem(SEED_FLAG, '1'); } catch (e) {}
     return seeded;
   }
 
   function isOnboarded() {
-    return !!localStorage.getItem(ONBOARD_FLAG);
+    try { return !!localStorage.getItem(ONBOARD_FLAG); } catch (e) { return false; }
   }
   function setOnboarded() {
-    localStorage.setItem(ONBOARD_FLAG, '1');
+    try { localStorage.setItem(ONBOARD_FLAG, '1'); } catch (e) {}
   }
 
+  // ================= 클라우드(Supabase) =================
+  let _sb = null;        // supabase client
+  let _mode = 'local';   // 'local' | 'cloud'
+  let _uid = null;       // 로그인 사용자 id
+  let _cache = [];       // 메모리상의 현재 엔트리 배열(앱이 렌더하는 진실)
+
+  function client() {
+    if (_sb) return _sb;
+    if (window.MINSTAR_CONFIG && window.supabase) {
+      _sb = window.supabase.createClient(
+        window.MINSTAR_CONFIG.SUPABASE_URL,
+        window.MINSTAR_CONFIG.SUPABASE_ANON_KEY,
+        { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' } }
+      );
+    }
+    return _sb;
+  }
+
+  function rowToEntry(r) {
+    return {
+      id: r.id, date: r.date, name: r.name || '', text: r.text || '',
+      color: r.color || '#FFFFFF',
+      anchor: r.anchor || { x: 0.5, y: 0.5 },
+      stars: Array.isArray(r.stars) ? r.stars : [],
+    };
+  }
+  function entryToRow(e) {
+    return {
+      id: e.id, user_id: _uid, date: e.date,
+      name: (e.name || '').slice(0, 20), text: e.text || '',
+      color: e.color || '#FFFFFF',
+      anchor: e.anchor || { x: 0.5, y: 0.5 },
+      stars: e.stars || [],
+    };
+  }
+
+  function backupLocal(entries) {
+    if (!_uid) return;
+    try { localStorage.setItem('starDiary.backup.' + _uid, JSON.stringify(entries)); } catch (e) {}
+  }
+
+  async function loadCloud() {
+    const { data, error } = await _sb.from('entries').select('*').order('date', { ascending: true });
+    if (error) { console.error('[MINSTAR] cloud load failed', error); return null; }
+    return data.map(rowToEntry);
+  }
+
+  // 첫 로그인 시 기존 localStorage 기록을 본인 계정으로 1회 이관(멱등: PK upsert).
+  async function migrateLocalToCloud() {
+    const flag = 'starDiary.migrated.' + _uid;
+    try { if (localStorage.getItem(flag)) return; } catch (e) { return; }
+    let legacy = [];
+    try {
+      const raw = localStorage.getItem(KEY);
+      legacy = raw ? JSON.parse(raw).map(migrateEntry) : [];
+    } catch (e) { legacy = []; }
+    if (legacy.length) {
+      const rows = legacy.map(entryToRow);
+      const { error } = await _sb.from('entries').upsert(rows, { onConflict: 'id' });
+      if (error) { console.error('[MINSTAR] migration failed', error); return; } // 플래그 안 세움 → 다음 부팅 때 재시도
+    }
+    try { localStorage.setItem(flag, '1'); } catch (e) {}
+  }
+
+  // 빈 계정 첫 진입 시 예시 별자리를 심는다(기존 첫 실행 경험 보존).
+  async function seedCloud() {
+    const seeded = seedArray();
+    const { error } = await _sb.from('entries').upsert(seeded.map(entryToRow), { onConflict: 'id' });
+    if (error) { console.error('[MINSTAR] cloud seed failed', error); return; }
+    try { await _sb.from('profiles').update({ seeded: true }).eq('id', _uid); } catch (e) {}
+  }
+
+  // boot.js 가 React 렌더 전에 await 한다.
+  async function bootstrap() {
+    const sb = client();
+    if (sb) {
+      try {
+        const { data: { session } } = await sb.auth.getSession();
+        if (session) {
+          _mode = 'cloud';
+          _uid = session.user.id;
+          await migrateLocalToCloud();
+          let entries = await loadCloud();
+          if (entries === null) {            // 네트워크/RLS 오류 → 로컬로 폴백해서라도 렌더
+            _mode = 'local';
+            _cache = loadLocalSeeded();
+            toast('서버에 연결하지 못해 오프라인으로 열었어요');
+            return _cache;
+          }
+          if (entries.length === 0) {
+            await seedCloud();
+            entries = (await loadCloud()) || [];
+          }
+          _cache = entries;
+          backupLocal(_cache);
+          return _cache;
+        }
+      } catch (e) {
+        console.error('[MINSTAR] cloud bootstrap error', e);
+      }
+    }
+    _mode = 'local';
+    _cache = loadLocalSeeded();
+    return _cache;
+  }
+
+  // app.jsx 의 useState 초기화에서 동기적으로 호출 → bootstrap 이 데워둔 캐시 반환.
+  function seedIfEmpty() {
+    return _cache;
+  }
+
+  // ---- 저장(동기 반환 유지) ----
+  let _timer = null, _prevSnapshot = null, _dirty = false, _syncing = false;
+
+  function save(next) {
+    const prev = _cache;
+    _cache = next;
+    if (_mode === 'cloud') {
+      backupLocal(next);
+      if (_prevSnapshot === null) _prevSnapshot = prev; // 동기화 baseline(첫 미동기화 변경 직전 상태)
+      _dirty = true;
+      if (_timer) clearTimeout(_timer);
+      _timer = setTimeout(flush, 450); // 드래그/연속 저장 합치기
+    } else {
+      saveLocal(next);
+    }
+  }
+
+  function cmp(e) {
+    return JSON.stringify([e.date, e.name, e.text, e.color, e.anchor, e.stars]);
+  }
+
+  async function flush() {
+    if (_syncing) { _timer = setTimeout(flush, 300); return; }
+    if (!_dirty) return;
+    const prev = _prevSnapshot || [];
+    const next = _cache;
+    _prevSnapshot = null; _dirty = false; _syncing = true;
+    try {
+      await diffSync(prev, next);
+      _syncing = false;
+      if (_dirty) flush();
+    } catch (err) {
+      console.error('[MINSTAR] diff sync failed → full reconcile', err);
+      _syncing = false;
+      reconcile(0);
+    }
+  }
+
+  async function diffSync(prev, next) {
+    const prevById = {}; prev.forEach((e) => { prevById[e.id] = e; });
+    const nextIds = {}; next.forEach((e) => { nextIds[e.id] = true; });
+    const ups = [], dels = [];
+    next.forEach((e) => { const o = prevById[e.id]; if (!o || cmp(o) !== cmp(e)) ups.push(entryToRow(e)); });
+    prev.forEach((e) => { if (!nextIds[e.id]) dels.push(e.id); });
+    if (ups.length) { const { error } = await _sb.from('entries').upsert(ups, { onConflict: 'id' }); if (error) throw error; }
+    if (dels.length) { const { error } = await _sb.from('entries').delete().in('id', dels); if (error) throw error; }
+  }
+
+  // 실패 시 멱등 풀 동기화: _cache 전체 upsert + 캐시에 없는 서버 행 삭제. 데이터 유실 불가.
+  async function reconcile(n) {
+    if (_syncing) { setTimeout(() => reconcile(n), 300); return; }
+    _syncing = true;
+    try {
+      const want = _cache;
+      if (want.length) {
+        const { error } = await _sb.from('entries').upsert(want.map(entryToRow), { onConflict: 'id' });
+        if (error) throw error;
+      }
+      const { data, error: e2 } = await _sb.from('entries').select('id');
+      if (e2) throw e2;
+      const keep = {}; want.forEach((e) => { keep[e.id] = true; });
+      const stale = data.map((r) => r.id).filter((id) => !keep[id]);
+      if (stale.length) { const { error } = await _sb.from('entries').delete().in('id', stale); if (error) throw error; }
+      _syncing = false;
+      if (_dirty) flush();
+    } catch (err) {
+      _syncing = false;
+      if (n < 4) {
+        setTimeout(() => reconcile(n + 1), 1000 * (n + 1));
+      } else {
+        console.error('[MINSTAR] reconcile gave up', err);
+        toast('동기화에 실패했어요 — 기록은 이 기기에 백업돼 있어요');
+      }
+    }
+  }
+
+  function getMode() { return _mode; }
+  async function signOut() { if (_sb) { try { await _sb.auth.signOut(); } catch (e) {} } }
+
   window.StarDiary = {
-    COLORS, uid, load, save, todayISO, fmtK,
-    entriesOfMonth, entriesOfYear, seedIfEmpty, isOnboarded, setOnboarded,
+    COLORS, uid, todayISO, fmtK,
+    entriesOfMonth, entriesOfYear, isOnboarded, setOnboarded,
     REF_W, REF_H, migrateEntry,
+    bootstrap, seedIfEmpty, save,
+    client, getMode, signOut,
   };
 })();

@@ -598,15 +598,20 @@
 <body>
 <div id="root"></div>
 
+<!-- 부팅 스플래시: Supabase 세션 확인 + 데이터 로드가 끝날 때까지 보인다(boot.js 가 제거). -->
+<div id="boot-splash" style="position:fixed;inset:0;z-index:100;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#05030f;color:rgba(235,238,255,.92);font-family:'Nanum Myeongjo','Apple SD Gothic Neo',serif;">
+  <div style="font-size:30px;color:#ffe08a;text-shadow:0 0 24px #ffe08a;animation:twinkle 3s ease-in-out infinite;">✦</div>
+  <div class="boot-msg" style="font-size:13px;letter-spacing:.24em;color:rgba(210,216,245,.55);">밤하늘을 여는 중</div>
+</div>
+
 <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
 <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.108.1/dist/umd/supabase.js" integrity="sha384-EjUdIVmzWliPzdzhxZ9ZoO0etXLKWuUPUftAGxP6qH6Lm4oLwoLaJR0Ba4pIDiDL" crossorigin="anonymous"></script>
 
+<!-- 공개 설정 → 스토어(로컬+클라우드) → 부팅 게이트(세션 확인 후 컴포넌트 주입) -->
+<script src="js/config.js"></script>
 <script src="js/store.js"></script>
-<script type="text/babel" src="js/tweaks-panel.jsx"></script>
-<script type="text/babel" src="js/sky.jsx"></script>
-<script type="text/babel" src="js/panels.jsx"></script>
-<script type="text/babel" src="js/calendar.jsx"></script>
-<script type="text/babel" src="js/app.jsx"></script>
+<script src="js/boot.js"></script>
 </body>
 </html>

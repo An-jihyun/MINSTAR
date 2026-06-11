@@ -24,7 +24,7 @@ MINSTAR는 하루를 "글"이 아니라 **"별자리"로 남기는 기록 서비
 | **별자리 이동** | 겹친 별자리를 드래그로 자유롭게 재배치 (모양은 그대로 유지) |
 | **살아있는 밤하늘** | 배경 별 반짝임, 이따금 떨어지는 별똥별, 물에 비치는 별자리 반영 |
 
-모든 기록은 브라우저 **localStorage**에 저장됩니다. (서버 없음, 계정 없음)
+기록은 **로그인 없이 둘러보기** 시 브라우저 **localStorage**에만 저장되고, **로그인 시** 본인 **Supabase 계정**에 저장·동기화됩니다 (행 수준 보안 RLS로 본인만 열람·수정). 카카오·구글 소셜 로그인을 지원합니다.
 
 ## 실행 방법
 
@@ -47,24 +47,44 @@ python3 -m http.server 8000
 
 ```
 .
-├── 나의 밤하늘.html    # 메인 페이지 (스타일 포함) — 배포 시 index.html로 이름 변경 권장
+├── landing.html        # 랜딩(스토리 스크롤)  — 진입점
+├── login.html          # 로그인(카카오·구글 소셜 / 게스트)
+├── terms.html          # 이용약관 · 개인정보처리방침
+├── index.html          # 메인 앱 (나의 밤하늘)
 ├── assets/
 │   ├── night-sky.png   # 밤하늘 배경 (캔버스로 생성)
 │   └── star-glow.png   # 별빛 스프라이트 (투명 PNG)
-└── js/
-    ├── store.js        # 데이터 모델 + localStorage + 예시 데이터
-    ├── sky.jsx         # 하늘 렌더링 (별자리, 물 반영, 그리기, 반짝임)
-    ├── panels.jsx      # 일기 패널, 돌아보기 오버레이
-    ├── calendar.jsx    # 달력 팝오버
-    ├── app.jsx         # 앱 셸 (상태, 내비게이션, 모드)
-    └── tweaks-panel.jsx# 디자인 트윅 패널
+├── js/
+│   ├── config.js       # Supabase URL + anon 키 (공개값; RLS가 보안 경계)
+│   ├── store.js        # 데이터 계층 (로컬 localStorage + 클라우드 Supabase, 동일 API)
+│   ├── boot.js         # 부팅 게이트: 세션 확인 후 컴포넌트 주입(동기 useState 보존)
+│   ├── sky.jsx         # 하늘 렌더링 (별자리, 물 반영, 그리기, 반짝임)
+│   ├── panels.jsx      # 일기 패널, 돌아보기 오버레이
+│   ├── calendar.jsx    # 달력 팝오버
+│   ├── app.jsx         # 앱 셸 (상태, 내비게이션, 모드)
+│   └── tweaks-panel.jsx# 디자인 트윅 패널
+└── supabase/
+    └── migrations/
+        └── 0001_init.sql  # 스키마 + RLS 정책 (profiles, entries)
 ```
+
+진입 흐름: `landing.html` → `login.html` → `index.html`. (`index.html` 이 메인 앱이라 정적 호스트의 `/` 진입이 자연스럽습니다.)
+
+## Supabase 연동
+
+- **인증**: Supabase Auth의 카카오·구글 OAuth. 로그인 페이지가 `signInWithOAuth({ provider })`로 시작 → 공급자 → Supabase 콜백 → 앱으로 복귀(세션 자동 감지).
+- **데이터**: `profiles`, `entries` 두 테이블. `entries`는 `stars`/`anchor`를 JSONB로 보관하고 id는 클라이언트가 생성(로컬→클라우드 1:1 무손실 이관).
+- **보안**: 모든 테이블 RLS `enable` + `force`, 정책은 `auth.uid() = user_id` 기준의 4개 CRUD(`to authenticated`). anon 키는 공개해도 안전하며 RLS가 보안 경계입니다. **service_role 키는 클라이언트에 절대 두지 않습니다.**
+- **게스트**: "로그인 없이 둘러보기"는 Supabase 호출 없이 localStorage만 사용. 이후 로그인하면 기존 로컬 기록이 1회 본인 계정으로 이관됩니다.
+- 스키마/정책은 `supabase/migrations/0001_init.sql`. 설정값은 `js/config.js`(공개 URL+anon 키)에 있습니다.
+
+> 소셜 로그인을 실제로 켜려면 Supabase 대시보드 > Authentication 에서 Google·Kakao 공급자 키 입력과 Redirect URL 허용목록(배포 도메인·localhost) 설정이 필요합니다.
 
 ## 기술 노트
 
 - **React 18 + Babel Standalone** (CDN) — 빌드 과정 없이 JSX를 브라우저에서 변환
 - **좌표 체계**: 별자리는 `anchor(위치, 화면 비율 기준)` + `dx/dy(모양, 고정 오프셋)`로 저장되어, 화면 크기가 바뀌어도 모양이 변형되지 않고 균일하게 축소/확대됩니다
-- **데이터 키**: `starDiary.entries.v1` — 초기화하려면 개발자 콘솔에서
+- **로컬 데이터 키**: `starDiary.entries.v1`(게스트 기록), `starDiary.backup.<uid>`(로그인 사용자 백업 미러). 로컬 초기화는 개발자 콘솔에서
   `localStorage.removeItem('starDiary.entries.v1'); localStorage.removeItem('starDiary.seeded.v1')`
 - 처음 실행 시 예시 일기 15개가 자동으로 심어집니다 (지우거나 수정 가능)
 - 폰트: [Nanum Myeongjo](https://fonts.google.com/specimen/Nanum+Myeongjo) (Google Fonts)

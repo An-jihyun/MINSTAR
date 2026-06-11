@@ -1,0 +1,16 @@
+# 의존성 / 빌드 산출물 (이 앱은 빌드가 없지만 안전장치)
+node_modules/
+*.log
+
+# 비밀값은 절대 커밋 금지 (service_role 키, DB 비번, 토큰 등)
+.env
+.env.*
+*.key
+secrets*.json
+
+# 배포 도구
+.vercel/
+
+# OS
+.DS_Store
+Thumbs.db
